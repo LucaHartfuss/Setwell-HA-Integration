@@ -11,3 +11,10 @@ __pycache__/
 *.minisign
 .env*
 *.pem
+
+# Zugangsdaten, HA-Speicher und Datenbanken nie versionieren
+secrets.yaml
+.storage/
+*.db
+*.sqlite
+*.sqlite3
