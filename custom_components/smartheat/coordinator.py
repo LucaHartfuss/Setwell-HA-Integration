@@ -14,7 +14,7 @@ from collections import deque
 from dataclasses import dataclass, field
 from datetime import timedelta
 
-from homeassistant.components.hassio import AddonError, AddonState
+from homeassistant.components.hassio import AddonError
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -433,14 +433,14 @@ class SmartHeatCoordinator:
             auto_update: bool | None = None  # None: Schalter unbekannt, das Repair bleibt, wie es ist
             if manager is not None:
                 try:
-                    info = await manager.async_get_addon_info()
+                    info = await addon_control.async_bruecke_info(self.hass, manager)  # eine Abfrage, nur lesen
                 except AddonError as error:
                     _LOGGER.warning(
                         "Waechter: Zustand von %s nicht abfragbar: %s", manager.addon_slug, type(error).__name__,
                     )
                     return  # Zustand unbekannt: kein Zaehler, kein Alarm
-                running = info.state == AddonState.RUNNING
-                auto_update = await addon_control.async_auto_update(self.hass, manager.addon_slug)  # nur lesen
+                running = info.running
+                auto_update = info.auto_update
             status, revive = self._watchdog.check(_now(), running, stand.zustand)
             if self._stopped:  # der Eintrag wurde waehrend der Abfragen entladen/geloescht: nichts mehr starten
                 return

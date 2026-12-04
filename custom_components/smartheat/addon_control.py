@@ -128,16 +128,28 @@ async def async_set_supervision(hass: HomeAssistant, slug: str) -> bool:
     return True
 
 
-async def async_auto_update(hass: HomeAssistant, slug: str) -> bool | None:
-    """Stand des Schalters "Automatische Updates" der Heizungsbruecke (der Supervisor liefert ihn nur in den
-    Add-on-Infos). None, wenn er sich nicht lesen laesst oder kein Wahrheitswert ist: dann gilt er als unbekannt, nie
-    als aus. Wirft nie; der Supervisor-Text steht nicht im Log."""
+@dataclass(frozen=True)
+class BrueckenInfo:
+    """Ergebnis von async_bruecke_info: laeuft die Heizungsbruecke, und der Schalter "Automatische Updates"
+    (None: unbekannt, nie als aus gewertet)."""
+
+    running: bool
+    auto_update: bool | None
+
+
+async def async_bruecke_info(hass: HomeAssistant, manager: AddonManager) -> BrueckenInfo:
+    """Laufzustand und Schalter "Automatische Updates" der Heizungsbruecke aus einer einzigen Abfrage der Add-on-Infos
+    (der Supervisor liefert den Schalter nur dort). Nur lesen. Kein Wahrheitswert im Schalter heisst unbekannt.
+    Wirft AddonError, wenn sich die Infos nicht lesen lassen; der Supervisor-Text steht nicht in der Meldung."""
     try:
-        wert = (await get_supervisor_client(hass).addons.addon_info(slug)).auto_update
-    except Exception as error:  # noqa: BLE001 - nicht lesbar heisst unbekannt
-        _LOGGER.debug("Schalter Automatische Updates nicht lesbar (%s)", type(error).__name__)
-        return None
-    return wert if isinstance(wert, bool) else None
+        info = await get_supervisor_client(hass).addons.addon_info(manager.addon_slug)
+    except SupervisorError as error:
+        raise AddonError(f"Add-on-Infos nicht lesbar: {type(error).__name__}") from None
+    wert = info.auto_update
+    return BrueckenInfo(
+        running=manager.async_get_addon_state(info) == AddonState.RUNNING,
+        auto_update=wert if isinstance(wert, bool) else None,
+    )
 
 
 def _valid_url(value) -> bool:
