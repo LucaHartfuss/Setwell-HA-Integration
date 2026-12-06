@@ -122,7 +122,11 @@ class Conflict(ApiError):
 
 
 class TooMany(ApiError):
-    pass
+    """429: Drossel oder Sperre. `retry_after`: die Wartezeit aus dem Header `Retry-After` in Sekunden, sonst None."""
+
+    def __init__(self, text: str = "", status: int | None = 429, retry_after: float | None = None) -> None:
+        super().__init__(text, status)
+        self.retry_after = retry_after
 
 
 class Rejected(ApiError):
@@ -133,7 +137,7 @@ class Rejected(ApiError):
         self.fehler = fehler or {}
 
 
-_ERRORS: dict[int, type[ApiError]] = {404: NotFound, 409: Conflict, 429: TooMany}
+_ERRORS: dict[int, type[ApiError]] = {404: NotFound, 409: Conflict}
 # Antworten, die der Server im Normalbetrieb gibt (Token abgelaufen oder Nachweis abgelehnt, Geraet unbekannt,
 # Konflikt, Sperre): nur INFO; alles andere ist unerwartet und eine WARNING. Ebenso die beiden Zustaende, die zur
 # Bestaetigung im Portal fuehren.
@@ -149,6 +153,17 @@ _VERSION_RE = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+_-]{0,31}")
 def _sekunden(wert: Any) -> bool:
     """Eine Zeitangabe des Servers: ganze Sekunden in sinnvollen Grenzen (kein bool, keine Zeichenkette)."""
     return isinstance(wert, int) and not isinstance(wert, bool) and 1 <= wert <= GERAETECODE_SEKUNDEN_MAX
+
+
+_RETRY_AFTER_RE = re.compile(r"[0-9]{1,9}")
+
+
+def _retry_after(wert: str | None) -> float | None:
+    """Wartezeit aus dem Header `Retry-After`: nur ganze, nicht negative Sekunden (kein Datum, keine Dezimalzahl),
+    sonst None."""
+    if wert is not None and _RETRY_AFTER_RE.fullmatch(wert.strip()):
+        return float(wert)
+    return None
 
 
 def _sprachkennung(sprache: Any) -> str:
@@ -364,4 +379,6 @@ class EinrichtungClient:
             raise (TokenUngueltig if auth else InvalidAuth)(text, status)
         if status >= 500:
             raise ServerError(text, status)
+        if status == 429:
+            raise TooMany(text, status, _retry_after(response.headers.get("Retry-After")))
         raise _ERRORS.get(status, ApiError)(text, status)

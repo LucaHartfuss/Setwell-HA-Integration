@@ -130,6 +130,21 @@ async def test_anfordern_drossel_ist_too_many_mit_text(aiohttp_client):
     assert caught.value.text == "Zu viele Anfragen." and caught.value.status == 429
 
 
+@pytest.mark.parametrize("kopf, erwartet", [({"Retry-After": "30"}, 30.0), ({"Retry-After": "0"}, 0.0), ({}, None),
+                                            ({"Retry-After": "-5"}, None), ({"Retry-After": "abc"}, None),
+                                            ({"Retry-After": "1.5"}, None), ({"Retry-After": ""}, None),
+                                            ({"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"}, None),
+                                            ({"Retry-After": "9" * 5000}, None)])
+async def test_abholen_drossel_traegt_die_wartezeit_aus_retry_after(aiohttp_client, kopf, erwartet):
+    async def handler(request):
+        return web.json_response({"error": "Zu viele Anfragen."}, status=429, headers=kopf)
+
+    client = await _client(aiohttp_client, [("POST", "/geraetecode/token", handler)], token=None)
+    with pytest.raises(TooMany) as caught:
+        await client.geraetecode_abholen("gc-1")
+    assert caught.value.retry_after == erwartet and caught.value.status == 429
+
+
 def test_v3_anmelden_mit_passwort_gibt_es_nicht_mehr():
     assert not hasattr(EinrichtungClient, "anmelden")
     assert "anmelden" not in einrichtung_client.EINRICHTUNG_ROUTEN
