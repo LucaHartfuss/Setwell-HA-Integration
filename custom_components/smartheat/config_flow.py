@@ -294,9 +294,10 @@ class SmartHeatConfigFlow(ProgressFlowMixin, ConfigFlow, domain=DOMAIN):
         return self.async_abort(reason=reason, description_placeholders=placeholders or None)
 
     async def _api(self, call: Callable[..., Awaitable[Any]], *args: Any, konflikt: str = "abgelehnt",
-                   veraltet: str | None = None, **kwargs: Any) -> Any:
+                   veraltet: str | None = None, drossel: bool = False, **kwargs: Any) -> Any:
         """Aufruf mit festem Token; Fehler werden zur passenden Unterbrechung (siehe Modul-Doku). `veraltet`: Abbruchgrund,
-        wenn die Adresse die Route nicht kennt (404 oder 405: ein Server ohne Geraetecode)."""
+        wenn die Adresse die Route nicht kennt (404 oder 405: ein Server ohne Geraetecode). `drossel`: eine Drossel (429)
+        geht als `TooMany` an den Aufrufer, der sie als Wartezeit behandelt, statt abzubrechen."""
         try:
             return await call(*args, **kwargs)
         except TokenUngueltig:
@@ -326,6 +327,8 @@ class SmartHeatConfigFlow(ProgressFlowMixin, ConfigFlow, domain=DOMAIN):
             _LOGGER.warning("Einrichtung: unbrauchbare Antwort des Servers")
             raise _Abbruch("unknown") from None
         except ApiError as error:
+            if drossel and isinstance(error, TooMany):
+                raise
             if veraltet is not None and error.status == 405:
                 raise _Abbruch(veraltet) from None
             raise _Abbruch("abgelehnt", grund=_md(error.text)) from None
@@ -501,18 +504,29 @@ class SmartHeatConfigFlow(ProgressFlowMixin, ConfigFlow, domain=DOMAIN):
     async def _warten(self) -> str:
         """Im Takt des Servers nach dem Token fragen, bis der Kunde bestaetigt oder abgelehnt hat oder der Code ablaeuft.
         Der Takt kommt aus der Antwort (nach oben begrenzt), `langsamer` verlaengert ihn immer; einzelne Netzfehler werden
-        uebergangen, erst `ABFRAGE_FEHLER_MAX` hintereinander brechen ab."""
+        uebergangen, erst `ABFRAGE_FEHLER_MAX` hintereinander brechen ab. Eine Drossel des Servers (429) ist eine
+        Wartezeit, kein Fehler: die naechste Pause ist mindestens der Takt und mindestens `Retry-After`, hoechstens
+        `ABFRAGE_MAX_SECONDS` und nie ueber das Ende der Gueltigkeit hinaus; der Takt selbst bleibt unveraendert."""
         assert self._client is not None and self._code is not None
         code = self._code
         abfrage = code["abfrage_s"]
         ende = time.monotonic() + min(code["gueltig_s"], CODE_WAIT_MAX_SECONDS)
         fehler = 0
+        pause = None
         try:
             while True:
-                await _pause(min(abfrage, ABFRAGE_MAX_SECONDS))
+                await _pause(min(abfrage, ABFRAGE_MAX_SECONDS) if pause is None else pause)
+                pause = None
                 try:
                     stand = await self._api(self._client.geraetecode_abholen, code["geraetecode"],
-                                            veraltet="server_veraltet")
+                                            veraltet="server_veraltet", drossel=True)
+                except TooMany as gedrosselt:
+                    jetzt = time.monotonic()
+                    if jetzt >= ende:
+                        return "code_abgelaufen"
+                    takt = min(abfrage, ABFRAGE_MAX_SECONDS)
+                    pause = min(max(takt, gedrosselt.retry_after or 0), ABFRAGE_MAX_SECONDS, ende - jetzt)
+                    continue
                 except _Abbruch as abbruch:
                     fehler += 1
                     if abbruch.reason != "cannot_connect" or fehler >= ABFRAGE_FEHLER_MAX:

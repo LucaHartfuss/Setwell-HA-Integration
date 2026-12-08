@@ -21,7 +21,13 @@ from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.smartheat import config_flow
-from custom_components.smartheat.const import ADDON_REPOSITORY_URL, DEFAULT_BASE_URL, DOMAIN, NACHWEIS_EVENT
+from custom_components.smartheat.const import (
+    ABFRAGE_MAX_SECONDS,
+    ADDON_REPOSITORY_URL,
+    DEFAULT_BASE_URL,
+    DOMAIN,
+    NACHWEIS_EVENT,
+)
 from custom_components.smartheat.einrichtung_client import ApiError, InvalidResponse, NotFound, ServerError, TooMany
 from custom_components.smartheat.texts import klartext
 
@@ -406,6 +412,39 @@ async def test_ein_abgelehnter_code_bricht_ab_ohne_zu_uebernehmen(hass, server):
     assert (result["type"], result["reason"]) == (FlowResultType.ABORT, "code_abgelehnt")
     assert not any(call[0] == "uebernehmen" for call in server.calls)
     assert server.calls[-1] == ("abmelden",)
+
+
+async def test_drossel_beim_abholen_ist_eine_wartezeit_und_kein_abbruch(hass, server):
+    server.abholen_fehler_folge = [None, TooMany("", 429, retry_after=30), None]
+    server.abholen_folge = [{"zustand": "wartet"}, {"zustand": "wartet"}, {"zustand": "bestaetigt"}]
+
+    result = await _bis_anlage(hass)
+
+    assert result["step_id"] == "anlage"
+    # Nach der Drossel gilt wieder der Takt des Servers (er wird nicht dauerhaft gesenkt oder erhoeht)
+    assert server.pausen == [5, 5, 30, 5]
+    assert [c[0] for c in server.calls].count("geraetecode_abholen") == 4
+
+
+@pytest.mark.parametrize("retry_after, erwartet", [(None, 5), (2, 5), (12, 12), (500, ABFRAGE_MAX_SECONDS), (0, 5)])
+async def test_drossel_wartet_mindestens_retry_after_hoechstens_die_obergrenze(hass, server, retry_after, erwartet):
+    server.abholen_fehler_folge = [TooMany("", 429, retry_after=retry_after), None]
+    server.abholen_folge = [{"zustand": "bestaetigt"}]
+
+    result = await _bis_anlage(hass)
+
+    assert result["step_id"] == "anlage"
+    assert server.pausen == [5, erwartet]
+
+
+async def test_dauernde_drossel_fuehrt_zum_abgelaufenen_code_nicht_zum_abbruch(hass, server):
+    server.fehler["geraetecode_abholen"] = TooMany("Zu viele Anfragen.", 429, retry_after=30)
+
+    result = await _bis_anlage(hass)
+
+    assert result["type"] == FlowResultType.FORM and result["step_id"] == "anmelden"
+    assert result["errors"] == {"base": "code_abgelaufen"}
+    assert sum(server.pausen) <= 600
 
 
 async def test_ein_abgelaufener_code_fuehrt_zu_einem_neuen_ablauf_ab_dem_ersten_schritt(hass, server, supervisor):
