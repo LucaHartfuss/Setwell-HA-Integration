@@ -6,12 +6,9 @@ Servers, Status-Entities, Reparatur-Hinweise, Wunschtemperatur und zweiter Wäch
 
 ## Struktur und Module
 
-Dateien, Schnittstellen, Daten, Invarianten und Tests der Integration stehen in der Modul-Doku des Dev-Roots, nicht
-hier: `../docs/module/ha-host.md` (HA-Oberfläche für die Einrichtung; Discovery und Status-Ereignis als Verträge mit dem
-Add-on). Die Einrichtungs-API des Servers beschreibt `../docs/module/einrichtung.md`; Modulkarte und Verträge V1–V5:
-`../docs/module/README.md`; Überblick und Datenflüsse: `../docs/architecture.md`. Wer die Integration ändert, zieht
-`ha-host.md` im selben Merge nach (Kreis-Entities, Weiche, Lebenszeichen, Registry-Umzug, Diagnose und
-Qualitätsnachweis stehen dort).
+Dateien, Schnittstellen, Daten, Invarianten und Tests stehen im Dev-Root, nicht hier: Einstieg
+`../docs/module/README.md`, Detail je Modul `../docs/module/<modul>.md`, für dieses Repo `ha-host.md` (wer die
+Integration ändert, zieht es im selben Merge nach) und `einrichtung.md` (Einrichtungs-API des Servers).
 
 ## Prüfen und Branches
 
@@ -27,9 +24,8 @@ Attrappe des `aiohasupervisor`-Clients) sind gemeinsame Test-Doubles. `../tools/
 diesem Repo `const.py`, `anfrage.py` (Bodies der Einrichtungs-API) und `translations/{de,en}.json` (Verträge V1, V3, V5
 und Domäne; Liste: `python3 ../tools/contract_check.py --liste`).
 
-Branches und Releases wie in `../CLAUDE.md` („Arbeitsweise“); Tags (Muster `vX.Y.Z`, signiert, Probelauf, Environment
-`release`) und Dev-Lock: `../docs/ci-cd-runbook.md` §4, §9 und §12. HACS bietet Kunden nur Releases an, nicht den
-neuesten `main`-Commit.
+Branches und Releases wie in `../CLAUDE.md`; Tags und Dev-Lock: `../docs/ci-cd-runbook.md` §4, §9 und §12. HACS
+bietet Kunden nur Releases an, nicht den neuesten `main`-Commit.
 
 ## Fallen
 
@@ -49,6 +45,6 @@ neuesten `main`-Commit.
   die ID die einst vom Add-on vergebene ist und das Ziel frei ist; sonst bleibt die Kachel leer; die 6 Anlage-Entities (davon 5 schon
   vor dem Update, neu ist `server_verbunden`) heißen danach `smartheat_<schlüssel>`; `tests/test_registry_umzug.py`, Kennungen: `tests/test_init.py`). Die Sicherung im
   Store `smartheat.registry_sicherung` ist ein Nachweis, kein Rückweg: der Rückweg ist die HA-Vollsicherung samt
-  Datenbank vor dem Update, Ablauf in `../docs/runbooks/` („Update `client1`“). Die Dashboards in `HomeAssistantPapa`
+  Datenbank vor dem Update, Rückweg des aktuellen Releases in `../docs/betriebsjournal.md`. Die Dashboards in `HomeAssistantPapa`
   verwenden die neuen IDs.
 - Ohne Supervisor (`is_hassio`) bricht der Assistent mit `kein_supervisor` ab.
