@@ -1492,25 +1492,24 @@ async def test_a_switched_on_update_switch_shows_no_repair(hass, supervisor, clo
     assert supervisor.client.addons.set_addon_options.await_count == 0
 
 
-async def test_an_unreadable_update_switch_shows_no_repair_and_does_not_stop_the_watchdog(hass, supervisor, clock):
-    _bridge(supervisor).state = AddonState.STOPPED
+async def test_a_check_queries_the_addon_info_once(hass, supervisor, clock):
     entry = await _setup(hass)
-    echt = supervisor.client.addons.addon_info.side_effect
-    aufrufe = []
+    supervisor.client.addons.addon_info.reset_mock()
 
-    def zweiter_aufruf_scheitert(addon):  # der erste Aufruf je Pruefung ist der Zustand der Bruecke, der zweite der Schalter
-        aufrufe.append(addon)
-        if len(aufrufe) % 2 == 0:
-            raise SupervisorError("geheimer-wert")
-        return echt(addon)
+    await entry.runtime_data.async_check()
 
-    supervisor.client.addons.addon_info.side_effect = zweiter_aufruf_scheitert
+    assert supervisor.client.addons.addon_info.await_count == 1  # Zustand und Schalter aus einer Abfrage
+
+
+async def test_a_non_boolean_update_switch_shows_no_repair_and_does_not_stop_the_watchdog(hass, supervisor, clock):
+    _bridge(supervisor).state = AddonState.STOPPED
+    supervisor.auto_update[BRIDGE_SLUG] = "geheimer-wert"
+    entry = await _setup(hass)
 
     await entry.runtime_data.async_check()
     clock["t"] += 300
     await entry.runtime_data.async_check()
 
-    assert len(aufrufe) == 4
     assert _update_issue(hass) is None
     assert hass.states.get(STATUS).state == "addon_gestoppt"  # der Waechter laeuft unabhaengig weiter
 

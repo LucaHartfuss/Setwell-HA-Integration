@@ -13,8 +13,9 @@ from homeassistant.config_entries import SOURCE_USER
 from homeassistant.data_entry_flow import FlowResultType
 
 from custom_components.smartheat import addon_control
-from custom_components.smartheat.addon_control import BootstrapUrl, CodeFehlt, NachweisFehlt
+from custom_components.smartheat.addon_control import BootstrapUrl, BrueckenInfo, CodeFehlt, NachweisFehlt
 from custom_components.smartheat.const import ADDON_REPOSITORY_URL, DEFAULT_BASE_URL, DOMAIN, NACHWEIS_EVENT
+from custom_components.smartheat.supervisor_client import async_bruecke_stand
 
 from .supervisor_fakes import BRIDGE_SLUG, discovery_message, installed_addon, repository
 
@@ -241,25 +242,41 @@ async def test_install_and_start_only_warns_when_supervision_fails(hass, supervi
     assert "geheimer-wert" not in caplog.text
 
 
-async def test_the_update_switch_is_read_from_the_supervisor(hass, supervisor):
-    assert await addon_control.async_auto_update(hass, SLUG) is True
+async def _manager(hass):
+    return (await async_bruecke_stand(hass)).manager
+
+
+async def test_the_bridge_info_gives_state_and_update_switch_with_one_query(hass, supervisor):
+    manager = await _manager(hass)
+    supervisor.client.addons.addon_info.reset_mock()
+    assert await addon_control.async_bruecke_info(hass, manager) == BrueckenInfo(running=True, auto_update=True)
     supervisor.auto_update[SLUG] = False
-    assert await addon_control.async_auto_update(hass, SLUG) is False
+    assert await addon_control.async_bruecke_info(hass, manager) == BrueckenInfo(running=True, auto_update=False)
+    assert supervisor.client.addons.addon_info.await_count == 2  # eine Abfrage je Aufruf
+    supervisor.client.store.addon_info.assert_not_called()
     assert supervisor.supervision == {} and supervisor.client.addons.set_addon_options.await_count == 0
 
 
+async def test_the_bridge_info_reports_a_stopped_bridge_as_not_running(hass, supervisor):
+    manager = await _manager(hass)
+    supervisor.installed[0].state = AddonState.STOPPED
+    assert (await addon_control.async_bruecke_info(hass, manager)).running is False
+
+
 @pytest.mark.parametrize("fehler", [SupervisorError("geheimer-wert"), SupervisorTimeoutError("geheimer-wert")])
-async def test_an_unreadable_update_switch_is_unknown_not_off(hass, supervisor, caplog, fehler):
+async def test_an_unreadable_bridge_info_raises_without_the_supervisor_text(hass, supervisor, fehler):
+    manager = await _manager(hass)
     supervisor.errors[("addons.addon_info", SLUG)] = fehler
-    with caplog.at_level(logging.WARNING):
-        assert await addon_control.async_auto_update(hass, SLUG) is None
-    assert "geheimer-wert" not in caplog.text
+    with pytest.raises(AddonError) as raised:
+        await addon_control.async_bruecke_info(hass, manager)
+    assert "geheimer-wert" not in str(raised.value)
 
 
 @pytest.mark.parametrize("wert", [None, "false", 0, 1])
 async def test_a_non_boolean_update_switch_is_unknown(hass, supervisor, wert):
+    manager = await _manager(hass)
     supervisor.auto_update[SLUG] = wert
-    assert await addon_control.async_auto_update(hass, SLUG) is None
+    assert (await addon_control.async_bruecke_info(hass, manager)).auto_update is None
 
 
 # --- Repository und Herkunft der Heizungsbruecke ---
